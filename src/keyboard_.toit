@@ -68,23 +68,32 @@ class Keyboard extends HidDevice:
   Types the given $text assuming the device emulates a QWERTY layout.
 
   Waits $delay after report.
+
+  Throws "NOT_ASCII", without typing anything, if the $text contains a character
+    that isn't supported.
   */
   type-qwerty text/string --delay/Duration=(Duration --ms=5) -> none:
+    // Check the whole text first. Typing only a part of it isn't useful.
+    text.do --runes: | c/int | map-ascii-to-qwerty_ c
+
     old-key := -1
-    text.do: | c/int? |
-      code := map-ascii-to-qwerty_ c
-      needs-shift := (code >> 8) != 0
-      key := code & 0xff
+    try:
+      text.do: | c/int? |
+        code := map-ascii-to-qwerty_ c
+        needs-shift := (code >> 8) != 0
+        key := code & 0xff
 
-      if old-key == key:
-        // We need to release the key to be able to press it again.
-        release
+        if old-key == key:
+          // We need to release the key to be able to press it again.
+          release
+          sleep delay
+
+        report --left-shift=needs-shift #[key]
         sleep delay
-
-      report --left-shift=needs-shift #[key]
-      sleep delay
-      old-key = key
-    release
+        old-key = key
+    finally:
+      // Without the release, the host would repeat the last key forever.
+      critical-do --no-respect-deadline: release
 
   /**
   Presses the given key and releases it.
@@ -112,8 +121,10 @@ class Keyboard extends HidDevice:
         --right-alt=right-alt
         --right-gui=right-gui
         #[code, 0, 0, 0, 0, 0]
-    sleep delay
-    release
+    try:
+      sleep delay
+    finally:
+      critical-do --no-respect-deadline: release
 
   /**
   Maps the given ASCII character $c to the corresponding usage ID.
